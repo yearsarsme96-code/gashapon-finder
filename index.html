@@ -1,0 +1,386 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="扭蛋搜尋">
+<meta name="theme-color" content="#1a1a1a">
+<title>日本扭蛋機搜尋 AI版</title>
+<script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+<script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+<script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+html,body,#root{width:100%;height:100%}
+body{font-family:-apple-system,BlinkMacSystemFont,'Helvetica Neue',sans-serif;background:#f5f5f5;color:#1a1a1a;overflow:hidden}
+input,button{font-family:inherit}
+input:focus{outline:none}
+@keyframes spin{to{transform:rotate(360deg)}}
+.spinner{display:inline-block;width:14px;height:14px;border:2px solid #ccc;border-top-color:#1a1a1a;border-radius:50%;animation:spin .7s linear infinite;vertical-align:middle;margin-right:6px}
+</style>
+</head>
+<body>
+<div id="root"></div>
+
+<script type="text/babel">
+const { useState, useRef } = React;
+
+function GashaponFinder() {
+  const [activeTab, setActiveTab] = useState('text');
+  const [textInput, setTextInput] = useState('');
+  const [photoImage, setPhotoImage] = useState(null);
+  const [aiResponse, setAiResponse] = useState(null);
+  const [isLoading, setIsLoading] = useState(false);
+  const fileInputRef = useRef(null);
+
+  const handleTextSearch = async () => {
+    if (!textInput.trim()) {
+      setAiResponse({ type: 'error', message: '請先輸入商品名稱' });
+      return;
+    }
+
+    setIsLoading(true);
+    setAiResponse({ type: 'loading', message: 'AI 翻譯中…' });
+
+    try {
+      const response = await fetch('https://api.anthropic.com/v1/messages', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: 'claude-sonnet-4-6',
+          max_tokens: 200,
+          messages: [{
+            role: 'user',
+            content: `你是日本扭蛋商品搜尋助手。用戶輸入了「${textInput}」。
+如果已經是日文，直接回傳原文。如果是中文或英文，翻譯成最適合在日本扭蛋網站搜尋的日文關鍵字。
+只回傳日文關鍵字，不要任何解釋。例如：「海賊王」→「ワンピース」、「Pokemon」→「ポケットモンスター」`
+          }]
+        })
+      });
+
+      const data = await response.json();
+      if (data.error) throw new Error(data.error.message);
+      const jpKeyword = data.content[0].text.trim();
+
+      setAiResponse({
+        type: 'success',
+        message: `「${textInput}」 → `,
+        jpKeyword: jpKeyword
+      });
+    } catch (error) {
+      setAiResponse({
+        type: 'error',
+        message: '翻譯失敗：' + error.message
+      });
+    }
+    setIsLoading(false);
+  };
+
+  const handlePhotoUpload = (e) => {
+    const file = e.target.files[0];
+    if (file) {
+      const reader = new FileReader();
+      reader.onload = (ev) => {
+        setPhotoImage(ev.target.result);
+        setAiResponse(null);
+      };
+      reader.readAsDataURL(file);
+    }
+  };
+
+  const handlePhotoSearch = async () => {
+    if (!photoImage) return;
+
+    setIsLoading(true);
+    setAiResponse({ type: 'loading', message: 'AI 辨識中…' });
+
+    try {
+      const base64 = photoImage.split(',')[1];
+      const mediaType = photoImage.includes('jpeg') ? 'image/jpeg' : 
+                       photoImage.includes('png') ? 'image/png' : 'image/jpeg';
+
+      const response = await fetch('https://api.anthropic.com/v1/messages', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: 'claude-sonnet-4-6',
+          max_tokens: 300,
+          messages: [{
+            role: 'user',
+            content: [
+              {
+                type: 'image',
+                source: { type: 'base64', media_type: mediaType, data: base64 }
+              },
+              {
+                type: 'text',
+                text: `這是一張扭蛋相關的照片。請辨識圖中的扭蛋商品是什麼，並給我最適合搜尋的日文關鍵字。
+回傳JSON格式：{"jp":"日文關鍵字","zh":"中文說明"}
+如果無法辨識就回傳：{"jp":null,"zh":"無法辨識"}`
+              }
+            ]
+          }]
+        })
+      });
+
+      const data = await response.json();
+      if (data.error) throw new Error(data.error.message);
+      const text = data.content[0].text.trim();
+      const clean = text.replace(/```json|```/g, '').trim();
+      const result = JSON.parse(clean);
+
+      if (!result.jp) {
+        setAiResponse({
+          type: 'error',
+          message: `${result.zh}，請換一張照片`
+        });
+      } else {
+        setAiResponse({
+          type: 'success',
+          message: `辨識：${result.zh}`,
+          jpKeyword: result.jp
+        });
+      }
+    } catch (error) {
+      setAiResponse({
+        type: 'error',
+        message: '辨識失敗：' + error.message
+      });
+    }
+    setIsLoading(false);
+  };
+
+  const clearPhoto = () => {
+    setPhotoImage(null);
+    setAiResponse(null);
+  };
+
+  const getSearchURLs = (keyword) => {
+    const enc = encodeURIComponent(keyword);
+    return {
+      bandai: `https://gashapon.jp/products/result.php?free=${enc}`,
+      tomy: `https://search.takaratomy-arts.co.jp/search?site=HLQCWXGN&design=arts02&group=arts&sort=date&charset=UTF-8&query=${enc}`,
+      bnam: `https://bandainamco-am.co.jp/zh-CHT/others/capsule-toy-store/item/?q=${enc}&domain=gasha_shop&pageNo=1`
+    };
+  };
+
+  const renderSearchResults = (keyword) => {
+    const urls = getSearchURLs(keyword);
+    return (
+      <div style={{ marginTop: '16px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+        <div style={{ fontSize: '11px', fontWeight: '700', color: '#999', textTransform: 'uppercase', letterSpacing: '0.08em', marginBottom: '4px' }}>搜尋網站</div>
+        <a href={urls.bandai} target="_blank" rel="noopener noreferrer" 
+          style={{ display: 'flex', alignItems: 'center', gap: '12px', padding: '12px', border: '1px solid #e5e5e5', borderRadius: '12px', textDecoration: 'none', color: 'inherit', transition: 'all 0.15s', cursor: 'pointer' }}
+        >
+          <div style={{ fontSize: '20px' }}>🔵</div>
+          <div style={{ flex: 1 }}>
+            <div style={{ fontSize: '14px', fontWeight: '500' }}>ガシャポン公式（バンダイ）</div>
+            <div style={{ fontSize: '12px', color: '#999' }}>商品最多，可查全國店舖</div>
+          </div>
+          <span style={{ fontSize: '11px', background: '#e8f0fe', color: '#4a6cf7', padding: '3px 9px', borderRadius: '20px', fontWeight: '600' }}>推薦</span>
+        </a>
+        <a href={urls.tomy} target="_blank" rel="noopener noreferrer"
+          style={{ display: 'flex', alignItems: 'center', gap: '12px', padding: '12px', border: '1px solid #e5e5e5', borderRadius: '12px', textDecoration: 'none', color: 'inherit', transition: 'all 0.15s', cursor: 'pointer' }}
+        >
+          <div style={{ fontSize: '20px' }}>🟠</div>
+          <div style={{ flex: 1 }}>
+            <div style={{ fontSize: '14px', fontWeight: '500' }}>タカラトミーアーツ</div>
+            <div style={{ fontSize: '12px', color: '#999' }}>另一大廠牌</div>
+          </div>
+        </a>
+        <a href={urls.bnam} target="_blank" rel="noopener noreferrer"
+          style={{ display: 'flex', alignItems: 'center', gap: '12px', padding: '12px', border: '1px solid #e5e5e5', borderRadius: '12px', textDecoration: 'none', color: 'inherit', transition: 'all 0.15s', cursor: 'pointer' }}
+        >
+          <div style={{ fontSize: '20px' }}>🟢</div>
+          <div style={{ flex: 1 }}>
+            <div style={{ fontSize: '14px', fontWeight: '500' }}>ガシャポンのデパート</div>
+            <div style={{ fontSize: '12px', color: '#999' }}>官方直營店，有繁體中文</div>
+          </div>
+        </a>
+      </div>
+    );
+  };
+
+  return (
+    <div style={{ width: '100vw', height: '100vh', background: '#fff', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+      {/* Header */}
+      <div style={{ background: '#1a1a1a', color: '#fff', padding: '12px 16px', display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
+        <span style={{ fontSize: '20px' }}>🎰</span>
+        <h1 style={{ fontSize: '16px', fontWeight: '600', margin: 0 }}>日本扭蛋機搜尋</h1>
+      </div>
+
+      {/* Tabs */}
+      <div style={{ display: 'flex', borderBottom: '1px solid #eee', background: '#fff', flexShrink: 0 }}>
+        <button onClick={() => setActiveTab('text')} style={{
+          flex: 1, padding: '10px 0', textAlign: 'center', fontSize: '13px', fontWeight: '500',
+          border: 'none', background: 'none', cursor: 'pointer',
+          color: activeTab === 'text' ? '#1a1a1a' : '#999',
+          borderBottom: activeTab === 'text' ? '2px solid #1a1a1a' : '2px solid transparent'
+        }}>文字搜尋</button>
+        <button onClick={() => setActiveTab('photo')} style={{
+          flex: 1, padding: '10px 0', textAlign: 'center', fontSize: '13px', fontWeight: '500',
+          border: 'none', background: 'none', cursor: 'pointer',
+          color: activeTab === 'photo' ? '#1a1a1a' : '#999',
+          borderBottom: activeTab === 'photo' ? '2px solid #1a1a1a' : '2px solid transparent'
+        }}>照片搜尋</button>
+        <button onClick={() => setActiveTab('guide')} style={{
+          flex: 1, padding: '10px 0', textAlign: 'center', fontSize: '13px', fontWeight: '500',
+          border: 'none', background: 'none', cursor: 'pointer',
+          color: activeTab === 'guide' ? '#1a1a1a' : '#999',
+          borderBottom: activeTab === 'guide' ? '2px solid #1a1a1a' : '2px solid transparent'
+        }}>說明</button>
+      </div>
+
+      {/* Content */}
+      <div style={{ flex: 1, overflowY: 'auto', padding: '14px' }}>
+        {activeTab === 'text' && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+            <div>
+              <label style={{ fontSize: '11px', fontWeight: '700', color: '#999', textTransform: 'uppercase', letterSpacing: '0.08em', display: 'block', marginBottom: '6px' }}>輸入商品名稱</label>
+              <div style={{ display: 'flex', gap: '8px' }}>
+                <input type="text" value={textInput} onChange={(e) => setTextInput(e.target.value)}
+                  onKeyPress={(e) => e.key === 'Enter' && handleTextSearch()}
+                  placeholder="例：海賊王、ちいかわ"
+                  style={{ flex: 1, height: '40px', padding: '0 12px', border: '1px solid #ddd', borderRadius: '8px', background: '#fafafa', color: '#1a1a1a', fontSize: '15px' }}
+                />
+                <button onClick={handleTextSearch} disabled={isLoading}
+                  style={{ width: '40px', height: '40px', background: '#1a1a1a', color: '#fff', border: 'none', borderRadius: '8px', cursor: isLoading ? 'not-allowed' : 'pointer', fontSize: '16px', opacity: isLoading ? 0.5 : 1 }}>
+                  →
+                </button>
+              </div>
+            </div>
+
+            {aiResponse && (
+              <div style={{
+                padding: '11px', borderRadius: '8px', fontSize: '13px', lineHeight: '1.5',
+                background: aiResponse.type === 'loading' ? '#f5f5f5' :
+                           aiResponse.type === 'error' ? '#fff5f5' :
+                           '#f0fff4',
+                color: aiResponse.type === 'loading' ? '#666' :
+                      aiResponse.type === 'error' ? '#c53030' :
+                      '#276749',
+                border: '1px solid ' + (aiResponse.type === 'loading' ? '#e5e5e5' :
+                                       aiResponse.type === 'error' ? '#fcc' :
+                                       '#b0f0c8')
+              }}>
+                {aiResponse.type === 'loading' && <span className="spinner"></span>}
+                {aiResponse.message}
+                {aiResponse.jpKeyword && (
+                  <div style={{ marginTop: '6px', fontSize: '16px', fontWeight: '600', color: '#1a1a1a' }}>{aiResponse.jpKeyword}</div>
+                )}
+              </div>
+            )}
+
+            {aiResponse?.jpKeyword && renderSearchResults(aiResponse.jpKeyword)}
+          </div>
+        )}
+
+        {activeTab === 'photo' && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+            {!photoImage ? (
+              <>
+                <label style={{ fontSize: '11px', fontWeight: '700', color: '#999', textTransform: 'uppercase', letterSpacing: '0.08em', display: 'block', marginBottom: '2px' }}>上傳或拍攝照片</label>
+                <label style={{ border: '2px dashed #ddd', borderRadius: '10px', padding: '24px 16px', textAlign: 'center', cursor: 'pointer', background: '#fafafa', transition: 'all 0.15s' }}>
+                  <input ref={fileInputRef} type="file" accept="image/*" onChange={handlePhotoUpload} style={{ display: 'none' }} />
+                  <div style={{ fontSize: '32px', marginBottom: '8px' }}>🖼️</div>
+                  <div style={{ fontSize: '13px', fontWeight: '600', color: '#1a1a1a', marginBottom: '2px' }}>點擊上傳照片</div>
+                  <div style={{ fontSize: '11px', color: '#999' }}>支援 JPG、PNG、HEIC</div>
+                </label>
+                <div style={{ textAlign: 'center', fontSize: '11px', color: '#ddd' }}>━━━━ 或 ━━━━</div>
+                <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', padding: '11px', border: '1px solid #ddd', borderRadius: '8px', background: '#fafafa', cursor: 'pointer', fontWeight: '600', fontSize: '13px' }}>
+                  <input type="file" accept="image/*" capture="environment" onChange={handlePhotoUpload} style={{ display: 'none' }} />
+                  📷 直接拍照
+                </label>
+              </>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                <label style={{ fontSize: '11px', fontWeight: '700', color: '#999', textTransform: 'uppercase', letterSpacing: '0.08em' }}>已選擇照片</label>
+                <div style={{ position: 'relative', borderRadius: '10px', overflow: 'hidden', border: '1px solid #e5e5e5' }}>
+                  <img src={photoImage} alt="preview" style={{ width: '100%', maxHeight: '240px', objectFit: 'cover' }} />
+                  <button onClick={clearPhoto} style={{
+                    position: 'absolute', top: '6px', right: '6px',
+                    width: '26px', height: '26px', borderRadius: '50%', background: 'rgba(0,0,0,0.6)',
+                    color: '#fff', border: 'none', cursor: 'pointer', fontSize: '14px'
+                  }}>✕</button>
+                </div>
+                <button onClick={handlePhotoSearch} disabled={isLoading} style={{
+                  width: '100%', height: '40px', background: '#1a1a1a', color: '#fff', border: 'none',
+                  borderRadius: '8px', fontWeight: '600', fontSize: '13px', cursor: isLoading ? 'not-allowed' : 'pointer',
+                  opacity: isLoading ? 0.5 : 1
+                }}>
+                  {isLoading ? '⚙️ 辨識中…' : '🔍 AI 辨識並搜尋'}
+                </button>
+              </div>
+            )}
+
+            {aiResponse && (
+              <div style={{
+                padding: '11px', borderRadius: '8px', fontSize: '13px', lineHeight: '1.5',
+                background: aiResponse.type === 'loading' ? '#f5f5f5' :
+                           aiResponse.type === 'error' ? '#fff5f5' :
+                           '#f0fff4',
+                color: aiResponse.type === 'loading' ? '#666' :
+                      aiResponse.type === 'error' ? '#c53030' :
+                      '#276749',
+                border: '1px solid ' + (aiResponse.type === 'loading' ? '#e5e5e5' :
+                                       aiResponse.type === 'error' ? '#fcc' :
+                                       '#b0f0c8')
+              }}>
+                {aiResponse.type === 'loading' && <span className="spinner"></span>}
+                {aiResponse.message}
+                {aiResponse.jpKeyword && (
+                  <div style={{ marginTop: '6px', fontSize: '16px', fontWeight: '600', color: '#1a1a1a' }}>{aiResponse.jpKeyword}</div>
+                )}
+              </div>
+            )}
+
+            {aiResponse?.jpKeyword && renderSearchResults(aiResponse.jpKeyword)}
+          </div>
+        )}
+
+        {activeTab === 'guide' && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+            <div style={{ background: '#fafafa', border: '1px solid #e5e5e5', borderRadius: '8px', padding: '12px' }}>
+              <div style={{ fontSize: '13px', fontWeight: '600', marginBottom: '8px' }}>✨ 功能說明</div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', fontSize: '12px' }}>
+                <div style={{ display: 'flex', gap: '8px' }}>
+                  <div style={{ width: '20px', height: '20px', borderRadius: '50%', background: '#1a1a1a', color: '#fff', fontSize: '11px', fontWeight: '700', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>1</div>
+                  <div><b>自動翻譯</b>：輸入中文、英文，AI 自動翻成日文搜尋</div>
+                </div>
+                <div style={{ display: 'flex', gap: '8px' }}>
+                  <div style={{ width: '20px', height: '20px', borderRadius: '50%', background: '#1a1a1a', color: '#fff', fontSize: '11px', fontWeight: '700', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>2</div>
+                  <div><b>照片搜尋</b>：拍照或上傳，AI 辨識商品自動搜尋</div>
+                </div>
+                <div style={{ display: 'flex', gap: '8px' }}>
+                  <div style={{ width: '20px', height: '20px', borderRadius: '50%', background: '#1a1a1a', color: '#fff', fontSize: '11px', fontWeight: '700', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>3</div>
+                  <div><b>三個網站</b>：バンダイ、タカラトミー、バンダイナムコ</div>
+                </div>
+              </div>
+            </div>
+
+            <div style={{ background: '#fafafa', border: '1px solid #e5e5e5', borderRadius: '8px', padding: '12px' }}>
+              <div style={{ fontSize: '13px', fontWeight: '600', marginBottom: '8px' }}>🗺️ 找附近機台</div>
+              <a href="https://gashapon.jp/shop/gplus.php" target="_blank" rel="noopener noreferrer" style={{
+                display: 'flex', alignItems: 'center', gap: '10px', padding: '10px',
+                border: '1px solid #e5e5e5', borderRadius: '8px', textDecoration: 'none', color: 'inherit', cursor: 'pointer'
+              }}>
+                <div style={{ fontSize: '16px' }}>📍</div>
+                <div style={{ flex: 1, fontSize: '12px' }}>
+                  <div style={{ fontWeight: '500', marginBottom: '1px' }}>ガシャポンどこ？</div>
+                  <div style={{ color: '#999', fontSize: '11px' }}>GPS 定位查附近機台</div>
+                </div>
+              </a>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+ReactDOM.render(<GashaponFinder />, document.getElementById('root'));
+</script>
+</body>
+</html>
